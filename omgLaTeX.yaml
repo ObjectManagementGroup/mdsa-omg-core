@@ -36,6 +36,7 @@ listings: true
 # headings, which become the captions of the tables below them ("Table 7.1").
 # LaTeX numbers them. ${.} is the folder of this file in the build folder, where
 # the filters are copied.
+# grammar.lua numbers grammar rules (numbered lists with "rule-" anchors).
 # html-tables.lua turns HTML tables (with Markdown in the cells) into pandoc
 # tables; tables.lua, last, writes all tables as tabularray tables in the OMG
 # style (full grid). specification.lua is the hook for a specification's own
@@ -43,6 +44,7 @@ listings: true
 filters:
   - ${.}/code-characters.lua
   - ${.}/html-tables.lua
+  - ${.}/grammar.lua
   - ${.}/crossref-links.lua
   - ${.}/specification.lua
   - ${.}/tables.lua
