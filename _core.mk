@@ -1,4 +1,4 @@
-.PHONY: gen clean core local md images rfp spec debug check clauses
+.PHONY: gen clean core local md images rfp spec debug check changebar clauses
 
 # Several things break if only plain sh is used
 SHELL := /bin/bash
@@ -59,6 +59,22 @@ clauses: local md
 check: all
 	@echo --- Checking ${pdfnamebase}
 	@PDF="${source}/${pdfnamebase}.pdf" SOURCE="${source}" bash mdsa-omg-core/check.sh "${build}/${pdfnamebase}.log" $(subst ${source}/,${build}/,$(subst .md,.tex,${markdowns}))
+
+# Change bar version: make changebar from=REVISION [to=REVISION] builds
+# ${pdfnamebase}-changebar.pdf with every change from FROM to TO (default: the
+# working tree, uncommitted changes included) marked, and attributed to the issue
+# (the Jira key at the start of the commit message) of the commit that made it,
+# with a table of changes; see changebar.py. The LaTeX of each commit
+# is built with this core, so changes of the pipeline do not show as changes.
+changebar_work ?= $(abspath ${build})/changebar-work
+changebar:
+	@test -n "${from}" || { echo "usage: make changebar from=REVISION [to=REVISION]"; exit 1; }
+	@echo --- Change bar version from ${from} to $(or ${to},the working tree)
+	python3 mdsa-omg-core/changebar.py "${source}" "${from}" "${to}" "${changebar_work}" "$(abspath ${build})/changebar" \
+		--build '$(MAKE) --no-print-directory core local md images clauses source={source} build={build}'
+	@echo --- Creating PDF
+	cd "${build}/changebar" && mv Specification.tex "${pdfnamebase}-changebar.tex" && \
+	max_print_line=10000 latexmk -bibtex -pdf -shell-escape -auxdir=. -outdir="${source}" "./${pdfnamebase}-changebar.tex" ${_outputstream}
 
 # Only generate from the model if there is an appropriate ${specacro}.config file. I.e. UML.config or BPMN.config.
 gen: "${gencondir}"
