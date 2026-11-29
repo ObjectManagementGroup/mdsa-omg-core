@@ -132,6 +132,8 @@ images: ${imagefiles}
 # Zero length files converted by pandoc end up non-zero-length, which breaks OMG templates
 # Don't convert empty files, just touch
 corelua := $(addprefix ${build}/,$(notdir $(wildcard mdsa-omg-core/*.lua)))
+# a specification's own filters (named in its omgLaTeX.yaml)
+corelua += $(filter-out ${corelua},$(subst ${source}/,${build}/,$(wildcard ${source}/*.lua)))
 
 ${build}/%.tex: ${source}/%.md ${build}/omgLaTeX.yaml ${corelua}
 	@size=$(shell du -ks $< | cut -f1) ; \
