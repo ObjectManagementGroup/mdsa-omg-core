@@ -38,7 +38,7 @@ spec: "${build}" tools "${gencondir}" core local md images
 # references and citations, unprocessed Markdown references). Fails if any are found.
 check: all
 	@echo --- Checking ${pdfnamebase}
-	@bash mdsa-omg-core/check.sh "${build}/${pdfnamebase}.log" $(subst ${source}/,${build}/,$(subst .md,.tex,${markdowns}))
+	@PDF="${source}/${pdfnamebase}.pdf" SOURCE="${source}" bash mdsa-omg-core/check.sh "${build}/${pdfnamebase}.log" $(subst ${source}/,${build}/,$(subst .md,.tex,${markdowns}))
 
 # Only generate from the model if there is an appropriate ${specacro}.config file. I.e. UML.config or BPMN.config.
 gen: "${gencondir}"

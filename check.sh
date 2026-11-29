@@ -4,7 +4,7 @@
 #
 # Usage: check.sh LATEX_LOG [CONVERTED_MARKDOWN.tex ...]
 #
-# Exit status 1 if any problem is found.
+# Exit status 1 if any problem is found; layout problems are warnings.
 
 log="$1"; shift
 status=0
@@ -52,5 +52,11 @@ done
 
 if [ $status -eq 0 ]; then
   echo "[check] OK: no undefined references or citations, no unprocessed Markdown references"
+fi
+
+# 3. Layout, as warnings: overfull boxes, text in the margin, unused images,
+#    raster images of low resolution (PDF and SOURCE are set by 'make check')
+if [ -n "$PDF" ] && command -v python3 >/dev/null; then
+  python3 "$(dirname "$0")/check-layout.py" "$log" "$PDF" "${SOURCE:-.}"
 fi
 exit $status

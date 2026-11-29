@@ -71,13 +71,16 @@ local function cell_latex(blocks, notes)
 end
 
 -- Relative column widths, from the contents: at least the longest word (which
--- cannot be broken), and more for columns with long texts. Widths that pandoc
+-- cannot be broken), and more for columns with long texts. Code counts wider
+-- (a monospaced font, and it should not break inside an expression): a code
+-- span asks for its whole length, up to a limit, as far as most cells of the
+-- column have such code; an image asks for a wide column. Header words are bold, so slightly wider. Widths that pandoc
 -- derives from a table's source (the dashes of a pipe table, equal widths for
 -- HTML tables) are ignored: they depend on how the source happens to be typed.
-local function widths(tbl, rows)
-  local w, word, len = {}, {}, {}
-  for i = 1, #tbl.colspecs do word[i] = 3; len[i] = 3 end
-  for _, row in ipairs(rows) do
+local function widths(tbl, rows, nhead)
+  local w, word, len, code = {}, {}, {}, {}
+  for i = 1, #tbl.colspecs do word[i] = 3; len[i] = 3; code[i] = {} end
+  for r, row in ipairs(rows) do
     for _, c in ipairs(row.cells) do
       if c.cell.col_span == 1 then
         -- code that a specification filter wrote as raw \lstinline (e.g. FEEL in
@@ -89,23 +92,76 @@ local function widths(tbl, rows)
           if code then table.insert(raw, code) end
         end })
         local text = pandoc.utils.stringify(c.cell.contents) .. ' ' .. table.concat(raw, ' ')
-        len[c.col] = math.max(len[c.col], math.min(#text, 60))
+        len[c.col] = math.max(len[c.col], math.min(#text, 150))
+        local bold = r <= nhead and 1.15 or 1
         for token in text:gmatch('%S+') do
-          word[c.col] = math.max(word[c.col], math.min(#token, 30))
+          word[c.col] = math.max(word[c.col], math.min(#token * bold, 30))
         end
-        -- code is set in a wider (monospaced) font and should not break
-        local function code_tokens(t)
+        local cell_code = 0
+        local function code_text(t)
           for token in t:gmatch('%S+') do
-            word[c.col] = math.max(word[c.col], math.min(#token * 1.4, 40))
+            word[c.col] = math.max(word[c.col], math.min(#token * 1.4, 24))
           end
+          cell_code = math.max(cell_code, math.min(#t * 1.6, 55))
         end
-        c.cell.contents:walk({ Code = function(code) code_tokens(code.text) end })
-        for _, t in ipairs(raw) do code_tokens(t) end
+        c.cell.contents:walk({
+          Code = function(el) code_text(el.text) end,
+          Image = function() word[c.col] = math.max(word[c.col], 35) end,
+        })
+        for _, t in ipairs(raw) do code_text(t) end
+        table.insert(code[c.col], cell_code)
       end
     end
   end
-  for i = 1, #tbl.colspecs do w[i] = math.max(word[i], len[i] / 2.5) end
+  -- code: what most cells of the column need (the 75th percentile), so that
+  -- one long expression does not widen a column of short ones
+  for i = 1, #tbl.colspecs do
+    table.sort(code[i])
+    local typical = code[i][math.ceil(#code[i] * 0.75)] or 0
+    w[i] = math.max(word[i], len[i] / 2.5, typical)
+  end
+  -- every column at least as wide as its longest word: about 80 characters
+  -- fill the text width, so a word of n characters needs n/80 of the total
+  for _ = 1, 3 do
+    local total = 0
+    for i = 1, #w do total = total + w[i] end
+    for i = 1, #w do w[i] = math.max(w[i], word[i] * total / 80) end
+  end
   return w
+end
+
+-- A table of a few short rows is not broken across pages (a decision table or
+-- a boxed expression would lose its notation); longer ones are long tables.
+-- The height is estimated in lines, from the text of each cell and the width
+-- of its columns (w); images, code blocks and nested tables make it
+-- unpredictable, so such tables break.
+local function small(rows, w)
+  if #rows > 15 then return false end
+  local total = 0
+  for _, x in ipairs(w) do total = total + x end
+  local lines, tall = 0, false
+  for _, entry in ipairs(rows) do
+    local row_lines = 1
+    for _, c in ipairs(entry.cells) do
+      local share = 0
+      for k = c.col, c.col + c.cell.col_span - 1 do share = share + (w[k] or 1) end
+      -- characters per line in this cell (about 85 over the text width)
+      local per_line = math.max(6, math.floor(85 * share / total))
+      local cell_lines = 0
+      for _, block in ipairs(c.cell.contents) do
+        block:walk({
+          Image = function() tall = true end,
+          CodeBlock = function() tall = true end,
+          Table = function() tall = true end,
+          LineBreak = function() cell_lines = cell_lines + 1 end,
+        })
+        cell_lines = cell_lines + math.max(1, math.ceil(#pandoc.utils.stringify(block) / per_line))
+      end
+      row_lines = math.max(row_lines, cell_lines)
+    end
+    lines = lines + row_lines
+  end
+  return not tall and lines <= 35
 end
 
 local function fmt(x)
@@ -113,7 +169,8 @@ local function fmt(x)
 end
 
 -- Writes a table; a nested table (in a cell of another table) is a tblr with
--- natural column widths and no caption
+-- natural column widths and no caption; a small table is a talltblr (not
+-- broken across pages), any other a longtblr
 render = function(tbl, nested)
 
   -- all rows: header rows, then body rows (with their own header rows), then foot
@@ -166,11 +223,12 @@ render = function(tbl, nested)
   end
 
   -- column spec
+  local w = widths(tbl, rows, nhead)
   local colspec = tbl.attributes['tblr-colspec']
   if not colspec and nested then
     colspec = string.rep('Q[l]', #tbl.colspecs)
   elseif not colspec then
-    local w, parts = widths(tbl, rows), {}
+    local parts = {}
     for i, spec in ipairs(tbl.colspecs) do
       table.insert(parts, ('X[%s,%s]'):format(fmt(w[i]), ALIGN[spec[1]] or 'l'))
     end
@@ -190,7 +248,7 @@ render = function(tbl, nested)
   for _, n in ipairs(nested_rows) do table.insert(inner, n) end
 
   -- outer spec: caption, label, notes
-  local env = nested and 'tblr' or 'longtblr'
+  local env = nested and 'tblr' or (small(rows, w) and 'talltblr' or 'longtblr')
   local outer = {}
   local caption = latex({ pandoc.Plain(pandoc.utils.blocks_to_inlines(tbl.caption.long)) })
   if nested then
@@ -206,6 +264,8 @@ render = function(tbl, nested)
   local tex = '\\begin{' .. env .. '}[' .. table.concat(outer, ', ') .. ']{\n  ' ..
     table.concat(inner, ',\n  ') .. '}\n' ..
     table.concat(body, '\n') .. '\n\\end{' .. env .. '}'
+  -- a tall table is a box: centered in its own paragraph, like a long table
+  if env == 'talltblr' then tex = '\\begin{center}\n' .. tex .. '\n\\end{center}' end
   return pandoc.RawBlock('latex', tex)
 end
 
