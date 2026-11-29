@@ -12,7 +12,10 @@
 # - alerts: GitHub's > [!NOTE] blocks
 # - -fancy_lists: only numbered lists (1.), as on GitHub; "(a)", "a." or "iv."
 #   at the start of a line or table cell is text
-from: markdown+gfm_auto_identifiers+lists_without_preceding_blankline-blank_before_header-blank_before_blockquote+autolink_bare_uris+alerts-fancy_lists
+# - -shortcut_reference_links: no [text] links to [text]: url definitions, which
+#   make pandoc swallow text between brackets in different HTML table cells,
+#   e.g. the FEEL ranges [1..2) and (3..4]
+from: markdown+gfm_auto_identifiers+lists_without_preceding_blankline-blank_before_header-blank_before_blockquote+autolink_bare_uris+alerts-fancy_lists-shortcut_reference_links
 to: latex
 table-caption-position: below
 figure-caption-position: below
@@ -33,9 +36,16 @@ listings: true
 # headings, which become the captions of the tables below them ("Table 7.1").
 # LaTeX numbers them. ${.} is the folder of this file in the build folder, where
 # the filters are copied.
+# html-tables.lua turns HTML tables (with Markdown in the cells) into pandoc
+# tables; tables.lua, last, writes all tables as tabularray tables in the OMG
+# style (full grid). specification.lua is the hook for a specification's own
+# filter (the core version does nothing).
 filters:
   - ${.}/code-characters.lua
+  - ${.}/html-tables.lua
   - ${.}/crossref-links.lua
+  - ${.}/specification.lua
+  - ${.}/tables.lua
 
 # Citations ([@DMN16]) become biblatex \autocite commands, matching the biblatex
 # setup (style=alphabetic) of the MDSA templates.
