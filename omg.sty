@@ -36,7 +36,8 @@
 \usepackage{graphicx}
 
 %% Images are SVG by OMG convention
-\usepackage{svg}
+% inkscapelatex=false: Inkscape renders SVG text itself instead of LaTeX re-typesetting it
+\usepackage[inkscapelatex=false]{svg}
 
 %% Control fonts
 %% Use Helvetica font for titles
@@ -58,6 +59,10 @@
 \usepackage{color}
 
 % For future use with Jira and auto changebar doc production
+% float must be loaded before changebar, which patches it (change bars in
+% floats); a package that loads float after changebar fails with 'Command
+% \float@end already defined'.
+\usepackage{float}
 \usepackage[pdftex]{changebar}
 \usepackage{marginnote}
 
@@ -265,6 +270,24 @@
     \providecommand#1{}%
     \forcsvlist{\listadd#1}{#2}%
 }
+
+% Lists of figures and tables: room for numbers such as 10.48 (the report
+% class leaves 2.3em, and the title runs into the number)
+% Table of contents: room for numbers such as 10.3.2.10 (the report class
+% leaves too little from two-digit parts on, and the title runs into the
+% number)
+% Starred chapters (Preface, front matter) set the running header, which
+% otherwise still shows the previous list (e.g. LIST OF TABLES)
+\makeatletter
+\renewcommand*\l@figure{\@dottedtocline{1}{1.5em}{3.2em}}
+\let\l@table\l@figure
+\renewcommand*\l@section{\@dottedtocline{1}{1.5em}{2.8em}}
+\renewcommand*\l@subsection{\@dottedtocline{2}{4.3em}{3.7em}}
+\renewcommand*\l@subsubsection{\@dottedtocline{3}{8.0em}{4.8em}}
+\renewcommand*\l@paragraph{\@dottedtocline{4}{12.8em}{5.6em}}
+\renewcommand*\l@subparagraph{\@dottedtocline{5}{18.4em}{6.4em}}
+\apptocmd{\@schapter}{\markboth{\MakeUppercase{#1}}{}}{}{}
+\makeatother
 
 % Requirement and subrequirement sections for RFPs and Submissions
 \usepackage{titletoc}
