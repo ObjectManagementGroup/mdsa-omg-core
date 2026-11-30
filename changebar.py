@@ -633,8 +633,12 @@ PREAMBLE = r"""% Change bar version (changebar.py)
   \ifnum\omg@i<\csuse{omgmax@#1}\repeat
   \omg@rows}{}}
 \newcount\omg@i
-% the margin notes: narrower than the margin (1in), next to the change bars
-\setlength{\marginparwidth}{0.72in}\setlength{\marginparsep}{0.14in}
+% the change bar and the resolution ids together in the outer margin (as in
+% Manfred's documents): bars in the outer margin (changebar reads this at
+% shipout), close to the text, the ids next to them, within the 1in margin
+\def\cb@barsplace{1}
+\setlength{\changebarsep}{8pt}
+\setlength{\marginparwidth}{0.7in}\setlength{\marginparsep}{14pt}
 % the footer: "(with change markup)" after the document number (OMG
 % template), linked to the table
 \newcommand{\omgmarkuplink}{\hyperlink{omgchanges}{(with change markup)}}
