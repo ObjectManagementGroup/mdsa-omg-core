@@ -18,6 +18,13 @@ with the same tools, so that only changes of the sources show.
   that of its parent. Each word of TO knows the commit that added it, each
   word of FROM the commit that deleted it. Each change marked by latexdiff
   gets the issues of the commits of its words.
+- The notation, as in Manfred Koethe's OMG specifications (MEF, PSUM): added
+  text blue, deleted text red and struck through, a change bar, and in the
+  margin the resolution id of each change, the issue key numbered per issue
+  (DMN18-23.1, DMN18-23.2, ...), blue after an addition (\\omgadd), red after
+  a deletion (\\omgdel). The table of changes ("Locations of Applied Issue
+  Resolutions") has a row per issue and a row per resolution, linked to it;
+  "(with change markup)" in the footer links back to the table.
 
 The issue of a commit is the Jira key at the start of its message,
 "DMN18-23: Fix the result type of floor" (several: "DMN18-23, DMN18-24: ...").
@@ -413,15 +420,19 @@ def attribute(d, words, regions, base_tokens, final_tokens, final_origin, delete
 
 
 def annotate(d, regions, revs, keys_of):
-    """Inserts \\omgchange{KEYS} where each region's annotation goes: one per
-    place (the regions of a heading or caption are annotated after it); a
-    deletion directly followed by an addition of the same issues once"""
+    """Inserts \\omgadd{KEYS} (\\omgdel{KEYS} after a deletion) where each
+    region's annotation goes: one per place (the regions of a heading or
+    caption are annotated after it); a deletion directly followed by an
+    addition of the same issues once"""
     places = {}
     for k, (kind, at) in enumerate(regions):
         if at is None or not revs[k]:
             continue
         keys = {key for r in revs[k] for key in keys_of[r]}
-        places.setdefault(at, [set(), kind])[0].update(keys)
+        place = places.setdefault(at, [set(), kind])
+        place[0].update(keys)
+        if kind != 'del':
+            place[1] = kind
     order = sorted(places)
     skip = set()
     for a, b in zip(order, order[1:]):
@@ -430,7 +441,8 @@ def annotate(d, regions, revs, keys_of):
             skip.add(a)
     for at in reversed(order):
         if at not in skip:
-            d = d[:at] + '\\omgchange{' + ','.join(sorted(places[at][0])) + '}' + d[at:]
+            macro = '\\omgdel{' if places[at][1] == 'del' else '\\omgadd{'
+            d = d[:at] + macro + ','.join(sorted(places[at][0])) + '}' + d[at:]
     return d
 
 
@@ -461,9 +473,13 @@ def key_of(t):
 
 def table(m, old_tables={}, new_tables={}):
     body = m.group(1)
-    if 'DIF' not in body and 'omgchange' not in body:
+    if 'DIF' not in body and '\\omgadd' not in body and '\\omgdel' not in body:
         return body
-    keys = sorted({k for g in re.findall(r'\\omgchange\{([^}]*)\}', body) for k in g.split(',')})
+    # one margin note before the table for its changes (not in cells, which
+    # tabularray typesets several times)
+    keys = sorted({k for g in re.findall(r'\\omg(?:add|del)\{([^}]*)\}', body) for k in g.split(',')})
+    body = re.sub(r'\\omg(?:add|del)\{[^}]*\}', '', body)
+    note = ('\\omgadd{' + ','.join(keys) + '}') if keys else ''
     k = key_of(body)
     if not balanced(body) and k in old_tables and k in new_tables:
         # the marked table is broken: the old table, red, and the new one, blue
@@ -471,19 +487,14 @@ def table(m, old_tables={}, new_tables={}):
         h = HEAD.search(new)
         new = new[:h.start(3)] + h.group(3) + ',\n  cells={fg=blue}' + new[h.end(3):]
         new = re.sub(r'^\\begin\{center\}\n|\n\\end\{center\}$', '', new)
-        return ('\\omgplaces{' + ','.join(keys) + '}\\cbstart\n' + deleted_table(old_tables[k])
-                + '\n\n' + new + '\\par\\omgchangecell{' + ','.join(keys) + '}\n\\cbend')
+        return (note + '\\cbstart\n' + deleted_table(old_tables[k]) + '\n\n' + new + '\n\\cbend')
     body = re.sub(r'\\DIF(add|del|mod)(begin|end)(FL)?(?![A-Za-z])', r'\\DIF\1\2T', body)
     # a deleted row stays a row: its cell and row separators are restored
     body = re.sub(r'%DIFDELCMD < ((?:&|\\\\|\s)+)%*\n', lambda m: m.group(1).strip() + '\n', body)
-    # in cells the keys are shown, the places are recorded outside the table
-    body = body.replace('\\omgchange{', '\\omgchangecell{')
-    # an annotation after the end of a row belongs to that row
     # the region markers are not needed in tables (after the last row, one
     # would make an empty row)
     body = re.sub(r'\\DIF(add|del|mod)(begin|end)T ?', '', body)
-    body = re.sub(r'(\\\\)((?:\s|%[^\n]*\n)*)(\\omgchangecell\{[^}]*\})', r'\3\1\2', body)
-    return '\\omgplaces{' + ','.join(keys) + '}\\cbstart\n' + body + '\n\\cbend'
+    return note + '\\cbstart\n' + body + '\n\\cbend'
 
 
 def struck(d):
@@ -595,27 +606,50 @@ PREAMBLE = r"""% Change bar version (changebar.py)
 \providecommand{\DIFdelendT}{}\providecommand{\DIFmodbeginT}{}\providecommand{\DIFmodendT}{}
 \providecommand{\omgnewimage}[1]{\fcolorbox{blue}{white}{#1}}
 \providecommand{\omgoldimage}[1]{\fcolorbox{red}{white}{\scalebox{0.5}{#1}}}
-\newcounter{omgchg}
+% The change markup of Manfred Koethe's OMG specifications (MEF, PSUM): the
+% resolution id of each change in the margin, blue for an addition (\omgadd),
+% red for a deletion (\omgdel), numbered per issue (KEY.1, KEY.2, ...) and
+% linked from the table of changes; the footer links back to the table.
+\usepackage{marginnote}
 \makeatletter
-% each change: a label; its page is recorded per issue in the aux file (at
-% shipout, so the page is right), each page once
-\newcommand{\omgplaces}[1]{\ifblank{#1}{}{\stepcounter{omgchg}\phantomsection\label{omgchg:\theomgchg}%
-  \forcsvlist{\omg@record}{#1}}}
-\newcommand{\omg@record}[1]{%
-  \edef\omg@w{\noexpand\protected@write\noexpand\@auxout{}{\string\omgaddplace{#1}{\noexpand\thepage}{omgchg:\theomgchg}}}\omg@w}
-\newcommand{\omgaddplace}[3]{\ifcsdef{omgpg@#1@#2}{}{\csgdef{omgpg@#1@#2}{}%
-  \ifcsdef{omgpl@#1}{\csgappto{omgpl@#1}{, \hyperref[#3]{#2}}}{\csgdef{omgpl@#1}{\hyperref[#3]{#2}}}}}
-\newcommand{\omgplacesof}[1]{\ifcsdef{omgpl@#1}{\csuse{omgpl@#1}}{}}
-% the issue keys of a change, after it, linked to the table of changes
-\newcommand{\omgissuekey}[1]{\textsuperscript{\,\scriptsize\sffamily\def\omg@first{1}\forcsvlist{\omg@keylink}{#1}}}
-\newcommand{\omg@keylink}[1]{\ifx\omg@first\relax, \fi\let\omg@first\relax\hyperlink{omgissue:#1}{#1}}
+\newcommand{\omg@note}[2]{\def\omg@ids{}\forcsvlist{\omg@step}{#2}%
+  \marginnote{\raggedright\sffamily\bfseries\footnotesize\color{#1}\omg@ids}}
+\newcommand{\omg@step}[1]{%
+  \ifcsdef{omgn@#1}{}{\csgdef{omgn@#1}{0}}%
+  \csxdef{omgn@#1}{\the\numexpr\csuse{omgn@#1}+1\relax}%
+  \edef\omg@id{#1.\csuse{omgn@#1}}%
+  \phantomsection\label{issue:\omg@id}%
+  \edef\omg@w{\noexpand\protected@write\noexpand\@auxout{}{\string\omgaddplace{#1}{\csuse{omgn@#1}}{\noexpand\thepage}}}\omg@w
+  \ifx\omg@ids\@empty\else\appto\omg@ids{\\}\fi
+  \eappto\omg@ids{\noexpand\mbox{\noexpand\hyperref[issue:\omg@id]{\omg@id}}}}
+% the table of changes: a row per resolution of an issue, in the order of
+% their numbers, linked to it (from the aux file of the previous run)
+\newcommand{\omgaddplace}[3]{\csgdef{omgpage@#1@#2}{#3}%
+  \ifcsdef{omgmax@#1}{\ifnum#2>\csuse{omgmax@#1}\csgdef{omgmax@#1}{#2}\fi}{\csgdef{omgmax@#1}{#2}}}
+\newcommand{\omgrowsof}[1]{\ifcsdef{omgmax@#1}{\def\omg@rows{}\omg@i=0
+  \loop\advance\omg@i by 1
+    \xappto\omg@rows{\noexpand\quad\noexpand\hyperref[issue:#1.\the\omg@i]{#1.\the\omg@i} &
+      page \noexpand\hyperref[issue:#1.\the\omg@i]{\csuse{omgpage@#1@\the\omg@i}}\noexpand\\}%
+  \ifnum\omg@i<\csuse{omgmax@#1}\repeat
+  \omg@rows}{}}
+\newcount\omg@i
+% the margin notes: narrower than the margin (1in), next to the change bars
+\setlength{\marginparwidth}{0.72in}\setlength{\marginparsep}{0.14in}
+% the footer: "(with change markup)" after the document number (OMG
+% template), linked to the table
+\newcommand{\omgmarkuplink}{\hyperlink{omgchanges}{(with change markup)}}
+\AtBeginDocument{\ifdefined\docnum\let\omg@docnum\docnum
+  \def\docnum{\omg@docnum\texorpdfstring{\ \omgmarkuplink}{}}\fi}
+\DeclareRobustCommand{\omgadd}[1]{\omg@note{blue}{#1}}
+\DeclareRobustCommand{\omgdel}[1]{\omg@note{red}{#1}}
 \makeatother
-\DeclareRobustCommand{\omgchange}[1]{\omgplaces{#1}\omgissuekey{#1}}
-\DeclareRobustCommand{\omgchangecell}[1]{\omgissuekey{#1}}
 """
 
 
 def changes_table(revs, frm, to):
+    """The table of changes, as in Manfred Koethe's specifications: a row per
+    issue (key, linked to Jira, and the subjects of its commits), then a row
+    per resolution (each place it changed), linked to it"""
     per_key = {}
     for name, rev, keys, subject in revs[1:]:
         for k in keys:
@@ -632,14 +666,23 @@ def changes_table(revs, frm, to):
             issue = '\\texttt{' + key + '} (no issue)'
         else:
             issue = tex(key)
-        rows.append('\\leavevmode\\hypertarget{omgissue:' + key + '}{' + issue + '} & '
-                    + tex(' / '.join(per_key[key])) + ' & \\omgplacesof{' + key + '} \\\\ \\hline')
-    return ('\\newcommand{\\omgchangestable}{%\n\\ifdefined\\chapter\\chapter*{Changes}\\else\\section*{Changes}\\fi\\markboth{CHANGES}{}%\n'
-            'Changes from ' + tex(frm) + ' to ' + tex(to or 'the working tree') + ', by issue. '
-            'Each change is marked in the text with a change bar, added text in blue, deleted text '
-            'in red and struck through, and the issue key.\\par\\medskip\n'
-            '\\begin{longtable}{|p{0.18\\textwidth}|p{0.5\\textwidth}|p{0.22\\textwidth}|}\\hline\n'
-            '\\textbf{Issue} & \\textbf{Summary} & \\textbf{Pages} \\\\ \\hline\\endhead\n'
+        rows.append('\\leavevmode\\hypertarget{omgissue:' + key + '}{\\textbf{' + issue + '}} & \\textbf{'
+                    + tex(' / '.join(per_key[key])) + '} \\\\\n\\omgrowsof{' + key + '}\\hline')
+    return ('\\newcommand{\\omgchangestable}{%\n'
+            '\\ifdefined\\chapter\\chapter*{Information about Applied Issue Resolutions}\\else'
+            '\\section*{Information about Applied Issue Resolutions}\\fi'
+            '\\markboth{APPLIED ISSUE RESOLUTIONS}{}\\hypertarget{omgchanges}{}%\n'
+            'Changes from ' + tex(frm) + ' to ' + tex(to or 'the working tree') + '. '
+            'The following table lets you navigate to each change caused by issue resolutions: click '
+            'on a resolution id in the left column. Added text is in blue, deleted text in red and struck '
+            'through, and the margin shows the change bar and the resolution id.\\par\n'
+            'Clicking on the phrase ``(with change markup)\'\' in the footer of any page brings you back '
+            'to this table.\\par\\medskip\n'
+            '\\begin{longtable}{|p{0.24\\textwidth}|p{0.68\\textwidth}|}\n'
+            '\\caption*{\\bfseries Locations of Applied Issue Resolutions}\\\\\\hline\n'
+            'Issue Id & Applied Resolution \\\\\\hline\\hline\\endfirsthead\n'
+            '\\caption*{\\bfseries Locations of Applied Issue Resolutions (continued)}\\\\\\hline\n'
+            'Issue Id & Applied Resolution \\\\\\hline\\hline\\endhead\n'
             + '\n'.join(rows) + '\n\\end{longtable}\\clearpage}\n')
 
 
