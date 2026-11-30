@@ -94,7 +94,7 @@ def fingerprint():
     return h.hexdigest()[:12]
 
 
-def build(src, revs, work, cmd):
+def build(src, revs, work, cmd, strict=False):
     """The LaTeX directory of each revision. Commits are built once (in WORK,
     per commit and version of the core); the working tree every time. A commit
     between FROM and TO that does not build is skipped: its changes count as
@@ -115,7 +115,7 @@ def build(src, revs, work, cmd):
                 os.makedirs(b)
                 r = subprocess.run(cmd.format(source=s, build=b), shell=True, capture_output=True, text=True)
                 if r.returncode:
-                    if k in (0, len(revs) - 1):
+                    if strict or k in (0, len(revs) - 1):
                         sys.exit(f'[changebar] build of {name} failed:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
                     last = (r.stderr.strip() or r.stdout.strip()).splitlines()[-1:]
                     print(f'[changebar] WARNING {name} does not build, its changes count as the next commit\'s: {last}')
@@ -745,13 +745,19 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('source'); p.add_argument('frm'); p.add_argument('to'); p.add_argument('work'); p.add_argument('out')
     p.add_argument('--build', default='', help='command that builds the LaTeX of {source} into {build}')
+    p.add_argument('--strict', action='store_true',
+                   help='fail if a commit has no issue key or does not build (the checks of a pull request)')
     a = p.parse_args()
     src = os.path.abspath(a.source)
     revs = revisions(src, a.frm, a.to)
+    unkeyed = False
     for name, rev, keys, subject in revs[1:]:
         if rev and not KEY.match(git(src, 'log', '-1', '--format=%s', rev)):
-            print(f'[changebar] WARNING commit without an issue key: {name} {subject}')
-    dirs, built = build(src, revs, a.work, a.build)
+            print(f'[changebar] {"ERROR" if a.strict else "WARNING"} commit without an issue key: {name} {subject}')
+            unkeyed = True
+    if a.strict and unkeyed:
+        sys.exit('[changebar] every commit message must start with the issue key, e.g. "DMN18-23: Fix ..."')
+    dirs, built = build(src, revs, a.work, a.build, a.strict)
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
     shutil.copytree(dirs[-1], a.out)
