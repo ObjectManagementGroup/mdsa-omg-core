@@ -35,7 +35,7 @@ Writes OUTDIR: the LaTeX of TO with the changes marked, changebar.tex (the
 notation and the table of changes, \\omgchangestable), and the files of FROM
 that TO no longer has (images of deleted figures).
 """
-import argparse, difflib, hashlib, os, re, shutil, subprocess, sys
+import argparse, difflib, fnmatch, hashlib, os, re, shutil, subprocess, sys
 
 JIRA = 'https://issues.omg.org/browse/'
 KEY = re.compile(r'^((?:[A-Z][A-Z0-9]*-\d+)(?:\s*,\s*[A-Z][A-Z0-9]*-\d+)*)\s*:?\s*(.*)')
@@ -68,6 +68,58 @@ def revisions(src, frm, to):
     if not to and git(src, 'status', '--porcelain', '--untracked-files=no').strip():
         revs.append(('uncommitted', None, ['uncommitted'], 'changes not yet committed'))
     return revs
+
+
+def is_content(path, patterns):
+    """Whether a path is content: the last pattern that matches decides; a
+    pattern starting with ! excludes; one without / matches files at the top"""
+    result = False
+    for pattern in patterns:
+        negate = pattern.startswith('!')
+        pattern = pattern.lstrip('!')
+        if '/' not in pattern and '/' in path:
+            continue
+        if fnmatch.fnmatchcase(path, pattern):
+            result = not negate
+    return result
+
+
+def check_commits(src, revs, content, project, title):
+    """The commit rules: a commit that changes content starts with the key of
+    its issue (of the project, if given), one that changes only other files
+    (CI, tools, documentation) has no key, and none does both; the title of a
+    pull request that changes content starts with a key"""
+    key_re = re.compile((re.escape(project) if project else r'[A-Z][A-Z0-9]*') + r'-\d+$')
+    problems, any_content = [], False
+    for name, rev, keys, subject in revs[1:]:
+        if not rev:
+            continue
+        message = git(src, 'log', '-1', '--format=%s', rev)
+        m = KEY.match(message)
+        keyed = bool(m)
+        files = git(src, 'diff-tree', '--no-commit-id', '--name-only', '-r', '--root', rev).split('\n')
+        files = [f for f in files if f]
+        if content:
+            changed = [f for f in files if is_content(f, content)]
+            others = [f for f in files if not is_content(f, content)]
+        else:
+            changed, others = files, []
+        any_content = any_content or bool(changed)
+        if changed and others:
+            problems.append(f'commit changes content and other files, split it: {name} {subject} '
+                            f'(content: {", ".join(changed[:3])}; other: {", ".join(others[:3])})')
+        elif changed and not keyed:
+            problems.append(f'commit changes content without an issue key: {name} {subject}')
+        elif not changed and keyed:
+            problems.append(f'commit has an issue key but changes no content: {name} {subject}')
+        if keyed:
+            for k in re.split(r'\s*,\s*', m.group(1)):
+                if not key_re.match(k):
+                    problems.append(f'issue key {k} is not of project {project}: {name} {subject}')
+    if title and any_content and not KEY.match(title):
+        problems.append(f'the pull request changes content; its title (the message of the squash '
+                        f'commit) must start with the issue key: "{title}"')
+    return problems
 
 
 def export(src, rev, dest):
@@ -582,7 +634,7 @@ def diff_file(old, new, old_b, new_b, origin_info, keys_of, renamed=()):
         i.group(0) for i in INC.finditer(m.group(1)) if not os.path.exists(f'{new_b}/{i.group(1)}.tex') and read(old_b, i.group(1) + '.tex').strip()
         and i.group(1) not in renamed))
         if INC.search(m.group(1)) else m.group(0), d)
-    return d, len(regions), unattributed
+    return d, len(regions), unattributed, set().union(*revs) if revs else set()
 
 
 # ---------------------------------------------------------------- notation
@@ -650,13 +702,17 @@ PREAMBLE = r"""% Change bar version (changebar.py)
 """
 
 
-def changes_table(revs, frm, to):
+def changes_table(revs, frm, to, used=None):
     """The table of changes, as in Manfred Koethe's specifications: a row per
     issue (key, linked to Jira, and the subjects of its commits), then a row
     per resolution (each place it changed), linked to it"""
     per_key = {}
     for name, rev, keys, subject in revs[1:]:
         for k in keys:
+            # a commit without key (CI, tools, documentation) only if it
+            # changed the document
+            if used is not None and not KEY.match(k + ':') and k not in used:
+                continue
             per_key.setdefault(k, [])
             if subject and subject not in per_key[k]:
                 per_key[k].append(subject)
@@ -746,17 +802,22 @@ def main():
     p.add_argument('source'); p.add_argument('frm'); p.add_argument('to'); p.add_argument('work'); p.add_argument('out')
     p.add_argument('--build', default='', help='command that builds the LaTeX of {source} into {build}')
     p.add_argument('--strict', action='store_true',
-                   help='fail if a commit has no issue key or does not build (the checks of a pull request)')
+                   help='fail on the commit rules below and on a commit that does not build (the checks of a pull request)')
+    p.add_argument('--content', default=os.environ.get('CHANGEBAR_CONTENT', ''),
+                   help='the paths of the specification\'s content, as patterns (e.g. "*.md !README.md Images/*"): '
+                        'a commit that changes content needs an issue key, one that changes nothing else has none; '
+                        'empty: every commit needs a key')
+    p.add_argument('--project', default=os.environ.get('CHANGEBAR_PROJECT', ''), help='the Jira project of the keys, e.g. DMN18')
+    p.add_argument('--title', default=os.environ.get('CHANGEBAR_TITLE', ''),
+                   help='the title of the pull request (the message of its squash commit): needs a key if content changed')
     a = p.parse_args()
     src = os.path.abspath(a.source)
     revs = revisions(src, a.frm, a.to)
-    unkeyed = False
-    for name, rev, keys, subject in revs[1:]:
-        if rev and not KEY.match(git(src, 'log', '-1', '--format=%s', rev)):
-            print(f'[changebar] {"ERROR" if a.strict else "WARNING"} commit without an issue key: {name} {subject}')
-            unkeyed = True
-    if a.strict and unkeyed:
-        sys.exit('[changebar] every commit message must start with the issue key, e.g. "DMN18-23: Fix ..."')
+    problems = check_commits(src, revs, a.content.split(), a.project, a.title)
+    for problem in problems:
+        print(f'[changebar] {"ERROR" if a.strict else "WARNING"} {problem}')
+    if a.strict and problems:
+        sys.exit('[changebar] the commit messages do not follow the rules (see the guide, Clause 15)')
     dirs, built = build(src, revs, a.work, a.build, a.strict)
     if os.path.exists(a.out):
         shutil.rmtree(a.out)
@@ -770,6 +831,7 @@ def main():
                 shutil.copy2(os.path.join(root, f), os.path.join(a.out, rel))
     keys_of = [k for _, _, k, _ in built]
     total = unattributed = 0
+    used = set()
     files0, files1 = texfiles(dirs[0]), texfiles(dirs[-1])
     renames = find_renames(dirs[0], dirs[-1], files0 - files1, files1 - files0)
     for o, n in renames.items():
@@ -789,11 +851,11 @@ def main():
         if versions[0] == versions[-1]:
             continue                   # unchanged, or changed and changed back
         base_tokens, final_tokens, final_origin, deleted = blame(versions)
-        d, nr, un = diff_file(versions[0], versions[-1], dirs[0], dirs[-1],
+        d, nr, un, rs = diff_file(versions[0], versions[-1], dirs[0], dirs[-1],
                               (base_tokens, final_tokens, final_origin, deleted), keys_of,
                               {o[:-4] for o in renames})
         open(os.path.join(a.out, f), 'w', encoding='utf-8').write(d)
-        total += nr; unattributed += un
+        total += nr; unattributed += un; used |= rs
         print(f'[changebar] {f}: {nr} changes' + (f', {un} not attributed' if un else ''))
     # characters only old versions have, which the settings of TO may not map
     final_text = ''.join(read(dirs[-1], f) for f in files1)
@@ -801,7 +863,7 @@ def main():
     fallback = ''.join('\\ifcsname u8:\\detokenize{%s}\\endcsname\\else\\DeclareUnicodeCharacter{%04X}{\\texttt{[U+%04X]}}\\fi\n'
                        % (c, ord(c), ord(c)) for c in old_chars)
     with open(os.path.join(a.out, 'changebar.tex'), 'w', encoding='utf-8') as out:
-        out.write(PREAMBLE + fallback + changes_table(revs, a.frm, a.to))
+        out.write(PREAMBLE + fallback + changes_table(revs, a.frm, a.to, {k for r in used for k in keys_of[r]}))
     # the main files: the notation before \begin{document}; the table of changes
     # where the template calls \omgchangestable, else after the table of contents
     for f in os.listdir(a.out):

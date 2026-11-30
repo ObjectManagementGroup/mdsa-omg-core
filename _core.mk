@@ -64,8 +64,12 @@ check: all
 # ${pdfnamebase}-changebar.pdf with every change from FROM to TO (default: the
 # working tree, uncommitted changes included) marked, and attributed to the issue
 # (the Jira key at the start of the commit message) of the commit that made it,
-# with a table of changes; see changebar.py. With strict=1 (the checks of a pull
-# request), it fails if a commit has no issue key or does not build. The LaTeX of each commit
+# with a table of changes; see changebar.py. The commit rules come from the
+# environment: CHANGEBAR_CONTENT (patterns of the specification's content: a
+# commit that changes it needs an issue key, one that changes only other files
+# has none), CHANGEBAR_PROJECT (the Jira project of the keys, e.g. DMN18) and
+# CHANGEBAR_TITLE (of a pull request); strict=1 (the checks of a pull request)
+# fails on them and on a commit that does not build. The LaTeX of each commit
 # is built with this core, so changes of the pipeline do not show as changes.
 changebar_work ?= $(abspath ${build})/changebar-work
 changebar:
